@@ -1,7 +1,7 @@
 /* Settings the IT team fills in. Do not put passwords or secret keys here: this file is public. */
 window.SRICHAKRA = {
   /* Address that receives the Contact, EPR and Careers forms (HTTP POST, multipart/form-data). Empty = form not active. */
-  formEndpoint: '',
+  formEndpoint: 'https://YOUR_PROJECT_NAME.pages.dev/api/submit',
 
   /* Product downloads. false = PDFs open directly. true = visitor gives details and an emailed code first.
      Only set true once the two addresses below work. */
