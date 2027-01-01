@@ -17,6 +17,7 @@ interface Env {
   EMAIL_API_KEY: string;
   EMAIL_FROM: string;
   EMAIL_TO: string;
+  EMAIL_HR_TO: string;
 }
 
 type FormType = 'contact' | 'epr' | 'careers';
@@ -376,7 +377,8 @@ async function handleFormSubmit(
   if (
     !env.EMAIL_API_KEY ||
     !env.EMAIL_FROM ||
-    !env.EMAIL_TO
+    !env.EMAIL_TO ||
+    (formType === 'careers' && !env.EMAIL_HR_TO)
   ) {
     console.error('Email configuration is incomplete.');
 
@@ -402,9 +404,14 @@ async function handleFormSubmit(
       origin
     );
 
+    const recipient =
+      formType === 'careers'
+        ? env.EMAIL_HR_TO
+        : env.EMAIL_TO;
+
     const emailPayload: Record<string, unknown> = {
       from: env.EMAIL_FROM,
-      to: [env.EMAIL_TO],
+      to: [recipient],
       subject,
       html: htmlBody,
     };

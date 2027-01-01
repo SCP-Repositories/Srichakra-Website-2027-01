@@ -12,6 +12,7 @@
   },
   "vars": {
     "EMAIL_FROM": "noreply@srichakra.in",
-    "EMAIL_TO": "info@srichakra.in"
+    "EMAIL_TO": "info@srichakra.in",
+    "EMAIL_HR_TO": "hr@srichakra.in"
   }
 }
