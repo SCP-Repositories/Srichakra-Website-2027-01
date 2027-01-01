@@ -115,6 +115,21 @@ function buildEmailBody(type: FormType, data: FormData, origin: string): string 
   `.trim();
 }
 
+/**
+ * Chunked base64 encoding to avoid "Maximum call stack size exceeded" / argument-limit errors
+ * when converting large ArrayBuffers via String.fromCharCode.apply.
+ */
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 8192;
+  let result = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    result += String.fromCharCode(...chunk);
+  }
+  return btoa(result);
+}
+
 async function handleFormSubmit(request: Request, env: Env): Promise<Response> {
   const ct = request.headers.get('content-type') || '';
   if (!ct.includes('multipart/form-data') && !ct.includes('application/x-www-form-urlencoded')) {
@@ -138,9 +153,42 @@ async function handleFormSubmit(request: Request, env: Env): Promise<Response> {
     return json({ error: validationError }, 400);
   }
 
+  // Extract CV attachment for careers form (if provided)
+  let cvAttachment: { filename: string; content: string; type: string } | null = null;
+  if (formType === 'careers') {
+    const cv = formData.get('cv');
+    if (cv instanceof File && cv.name && cv.size > 0) {
+      const arrayBuffer = await cv.arrayBuffer();
+      const base64 = arrayBufferToBase64(arrayBuffer);
+      cvAttachment = {
+        filename: cv.name,
+        content: base64,
+        type: cv.type || 'application/octet-stream',
+      };
+    }
+  }
+
   const subject = `New ${formType} submission - Srichakra Website`;
   const origin = new URL(request.url).origin;
   const htmlBody = buildEmailBody(formType, formData, origin);
+
+  // Build email payload with optional attachment
+  const emailPayload: Record<string, unknown> = {
+    from: env.EMAIL_FROM,
+    to: [env.EMAIL_TO],
+    subject,
+    html: htmlBody,
+  };
+
+  if (cvAttachment) {
+    emailPayload.attachments = [
+      {
+        filename: cvAttachment.filename,
+        content: cvAttachment.content,
+        type: cvAttachment.type,
+      },
+    ];
+  }
 
   try {
     const res = await fetch('https://api.resend.com/emails', {
@@ -149,12 +197,7 @@ async function handleFormSubmit(request: Request, env: Env): Promise<Response> {
         'Authorization': `Bearer ${env.EMAIL_API_KEY}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({
-        from: env.EMAIL_FROM,
-        to: [env.EMAIL_TO],
-        subject,
-        html: htmlBody,
-      }),
+      body: JSON.stringify(emailPayload),
     });
 
     if (!res.ok) {
