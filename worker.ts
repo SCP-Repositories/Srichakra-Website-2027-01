@@ -1,14 +1,22 @@
 
-// worker.ts - Handles /api/submit and serves static assets.
-// Cloudflare Workers Static Assets + Resend email integration.
+/**
+ * Srichakra Polyplast Website
+ * Cloudflare Worker + Static Assets + Resend
+ *
+ * Handles:
+ * - Contact form
+ * - EPR form
+ * - Careers form with optional CV attachment
+ * - CORS for website-to-Worker requests
+ */
 
 interface Env {
   ASSETS: {
     fetch: (request: Request) => Promise<Response>;
   };
-  EMAIL_API_KEY: string; // Cloudflare Secret
-  EMAIL_FROM: string;   // Runtime variable
-  EMAIL_TO: string;     // Runtime variable
+  EMAIL_API_KEY: string;
+  EMAIL_FROM: string;
+  EMAIL_TO: string;
 }
 
 type FormType = 'contact' | 'epr' | 'careers';
@@ -27,6 +35,17 @@ const ALLOWED_CV_TYPES = [
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 ];
 
+// Only allow requests from your actual website origins.
+const ALLOWED_ORIGINS = new Set([
+  'https://srichakra.in',
+  'https://www.srichakra.in',
+  'https://srichakra-pvr-website.ays1.workers.dev',
+]);
+
+// ------------------------------------------------------------
+// JSON RESPONSE
+// ------------------------------------------------------------
+
 const json = (data: unknown, status = 200): Response =>
   new Response(JSON.stringify(data), {
     status,
@@ -34,6 +53,55 @@ const json = (data: unknown, status = 200): Response =>
       'content-type': 'application/json; charset=utf-8',
     },
   });
+
+// ------------------------------------------------------------
+// CORS HANDLING
+// ------------------------------------------------------------
+
+function corsHeaders(origin: string): Headers {
+  const headers = new Headers();
+
+  headers.set('Access-Control-Allow-Origin', origin);
+  headers.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  headers.set('Access-Control-Allow-Headers', 'Content-Type');
+  headers.set('Access-Control-Max-Age', '86400');
+  headers.set('Vary', 'Origin');
+
+  return headers;
+}
+
+function addCorsHeaders(
+  response: Response,
+  origin: string
+): Response {
+  if (!origin || !ALLOWED_ORIGINS.has(origin)) {
+    return response;
+  }
+
+  const headers = new Headers(response.headers);
+  const allowed = corsHeaders(origin);
+
+  allowed.forEach((value, key) => {
+    if (key === 'vary') {
+      const existing = headers.get('Vary');
+      if (!existing || !existing.split(',').map(v => v.trim().toLowerCase()).includes('origin')) {
+        headers.set('Vary', existing ? `${existing}, Origin` : 'Origin');
+      }
+    } else {
+      headers.set(key, value);
+    }
+  });
+
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+// ------------------------------------------------------------
+// HTML ESCAPING
+// ------------------------------------------------------------
 
 function escapeHtml(str: string): string {
   return str
@@ -44,13 +112,20 @@ function escapeHtml(str: string): string {
     .replace(/'/g, '&#039;');
 }
 
-// Validate submitted form data.
+// ------------------------------------------------------------
+// FORM VALIDATION
+// ------------------------------------------------------------
+
 function validateForm(
   type: FormType,
   data: FormData
 ): string | null {
   const required: Record<FormType, string[]> = {
-    contact: ['full_name', 'email', 'message'],
+    contact: [
+      'full_name',
+      'email',
+      'message',
+    ],
     epr: [
       'full_name',
       'email',
@@ -81,7 +156,7 @@ function validateForm(
     return 'Invalid email format';
   }
 
-  // CV is optional. Validate only when an actual file is supplied.
+  // CV is optional.
   if (type === 'careers') {
     const cv = data.get('cv');
 
@@ -103,7 +178,10 @@ function validateForm(
   return null;
 }
 
-// Build the HTML notification email.
+// ------------------------------------------------------------
+// EMAIL HTML GENERATION
+// ------------------------------------------------------------
+
 function buildEmailBody(
   type: FormType,
   data: FormData,
@@ -205,7 +283,10 @@ function buildEmailBody(
   `.trim();
 }
 
-// Convert ArrayBuffer to Base64 without exceeding argument limits.
+// ------------------------------------------------------------
+// BASE64 CONVERSION
+// ------------------------------------------------------------
+
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   const chunkSize = 8192;
@@ -219,7 +300,10 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(chunks.join(''));
 }
 
-// Extract an optional CV attachment.
+// ------------------------------------------------------------
+// OPTIONAL CAREERS CV ATTACHMENT
+// ------------------------------------------------------------
+
 async function extractCvAttachment(
   type: FormType,
   data: FormData
@@ -230,8 +314,11 @@ async function extractCvAttachment(
 
   const cv = data.get('cv');
 
-  // Empty file input: submit application without an attachment.
-  if (!(cv instanceof File) || !cv.name.trim() || cv.size === 0) {
+  if (
+    !(cv instanceof File) ||
+    !cv.name.trim() ||
+    cv.size === 0
+  ) {
     return null;
   }
 
@@ -244,7 +331,10 @@ async function extractCvAttachment(
   };
 }
 
-// Handle all website form submissions.
+// ------------------------------------------------------------
+// FORM SUBMISSION HANDLER
+// ------------------------------------------------------------
+
 async function handleFormSubmit(
   request: Request,
   env: Env
@@ -283,7 +373,11 @@ async function handleFormSubmit(
     return json({ error: validationError }, 400);
   }
 
-  if (!env.EMAIL_API_KEY || !env.EMAIL_FROM || !env.EMAIL_TO) {
+  if (
+    !env.EMAIL_API_KEY ||
+    !env.EMAIL_FROM ||
+    !env.EMAIL_TO
+  ) {
     console.error('Email configuration is incomplete.');
 
     return json({
@@ -292,7 +386,6 @@ async function handleFormSubmit(
   }
 
   try {
-    // Extract optional CV.
     const cvAttachment = await extractCvAttachment(
       formType,
       formData
@@ -309,7 +402,6 @@ async function handleFormSubmit(
       origin
     );
 
-    // Construct Resend email payload.
     const emailPayload: Record<string, unknown> = {
       from: env.EMAIL_FROM,
       to: [env.EMAIL_TO],
@@ -317,7 +409,6 @@ async function handleFormSubmit(
       html: htmlBody,
     };
 
-    // Add actual CV attachment when available.
     if (cvAttachment) {
       emailPayload.attachments = [
         {
@@ -328,7 +419,6 @@ async function handleFormSubmit(
       ];
     }
 
-    // Send email through Resend.
     const res = await fetch(
       'https://api.resend.com/emails',
       {
@@ -375,7 +465,10 @@ async function handleFormSubmit(
   }
 }
 
-// Cloudflare Worker entry point.
+// ------------------------------------------------------------
+// WORKER ENTRY POINT + CORS
+// ------------------------------------------------------------
+
 export default {
   async fetch(
     request: Request,
@@ -383,15 +476,53 @@ export default {
   ): Promise<Response> {
     const url = new URL(request.url);
 
-    // Handle form submissions.
-    if (
-      url.pathname === '/api/submit' &&
-      request.method === 'POST'
-    ) {
-      return handleFormSubmit(request, env);
+    if (url.pathname === '/api/submit') {
+      const origin = request.headers.get('Origin') || '';
+
+      // Check allowed browser origin.
+      if (
+        origin &&
+        !ALLOWED_ORIGINS.has(origin)
+      ) {
+        return json({
+          error: 'Origin not allowed.',
+        }, 403);
+      }
+
+      // Handle browser CORS preflight.
+      if (request.method === 'OPTIONS') {
+        if (!origin) {
+          return new Response(null, { status: 204 });
+        }
+
+        return new Response(null, {
+          status: 204,
+          headers: corsHeaders(origin),
+        });
+      }
+
+      // Handle form submission.
+      if (request.method === 'POST') {
+        const response = await handleFormSubmit(
+          request,
+          env
+        );
+
+        // IMPORTANT:
+        // CORS headers must be present on successful
+        // AND unsuccessful API responses.
+        return addCorsHeaders(response, origin);
+      }
+
+      return addCorsHeaders(
+        json({
+          error: 'Method not allowed.',
+        }, 405),
+        origin
+      );
     }
 
-    // Serve static website assets.
+    // Serve normal static website assets.
     return env.ASSETS.fetch(request);
   },
 } satisfies ExportedHandler<Env>;
